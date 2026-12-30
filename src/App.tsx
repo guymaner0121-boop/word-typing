@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { CompanySetupScreen } from './components/CompanySetupScreen';
+import { ExploreSetupScreen } from './components/ExploreSetupScreen';
 import { GameplayScreen } from './components/GameplayScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { LandmarkGameScreen } from './components/LandmarkGameScreen';
@@ -10,6 +11,11 @@ import { ResultScreen } from './components/ResultScreen';
 import { SettingsModal } from './components/SettingsModal';
 import { SingleModeSelectScreen } from './components/SingleModeSelectScreen';
 import { SingleSetupScreen } from './components/SingleSetupScreen';
+import {
+  ALL_SNACK_WORDS,
+  SnackSetupScreen,
+  type SnackRunConfig,
+} from './components/SnackSetupScreen';
 import { TopicGameScreen } from './components/TopicGameScreen';
 import {
   ALL_COMPANIES,
@@ -17,7 +23,12 @@ import {
   resolveCompanyRunList,
   type CompanyRunConfig,
 } from './data/companyData';
-import type { ExploreTopicCourse } from './data/exploreTopics';
+import {
+  EXPLORE_COURSES,
+  resolveExploreRunList,
+  type ExploreRunConfig,
+  type ExploreTopicCourse,
+} from './data/exploreTopics';
 import {
   PLACE_REGIONS,
   resolvePlaceRunList,
@@ -25,7 +36,7 @@ import {
 } from './data/placeRegions';
 import { LANDMARK_COURSES, type LandmarkCourse } from './data/seoulLandmarks';
 import { SEOUL_LINES } from './data/seoulLines';
-import { SNACK_TOPIC, type TopicCourse, type TypingTopic } from './data/typingTopics';
+import { SNACK_TOPIC, type TopicCourse } from './data/typingTopics';
 import type { AuthUser, GameSettings, RunConfig, RunResult } from './types/metro';
 import { getCurrentUser, logoutUser } from './utils/auth';
 import {
@@ -44,6 +55,8 @@ type ViewName =
   | 'setup'
   | 'place-setup'
   | 'company-setup'
+  | 'explore-setup'
+  | 'snack-setup'
   | 'game'
   | 'landmark-game'
   | 'topic-game'
@@ -79,6 +92,23 @@ const INITIAL_COMPANY_CONFIG: CompanyRunConfig = {
   count: Math.min(15, ALL_COMPANIES.length),
 };
 
+const INITIAL_EXPLORE_CONFIG: ExploreRunConfig = {
+  topicId: 'highway',
+  groupId: 'all',
+  playMode: 'typing',
+  runMode: 'normal',
+  sortOrder: 'route',
+  count: EXPLORE_COURSES.highway.landmarks.length,
+};
+
+const INITIAL_SNACK_CONFIG: SnackRunConfig = {
+  courseId: 'all',
+  playMode: 'typing',
+  runMode: 'normal',
+  sortOrder: 'random',
+  count: Math.min(15, ALL_SNACK_WORDS.length),
+};
+
 export const App: React.FC = () => {
   const [view, setView] = useState<ViewName>('home');
   const [config, setConfig] = useState<RunConfig>(INITIAL_CONFIG);
@@ -86,6 +116,9 @@ export const App: React.FC = () => {
   const [placeConfig, setPlaceConfig] = useState<PlaceRunConfig>(INITIAL_PLACE_CONFIG);
   const [activePlaceConfig, setActivePlaceConfig] = useState<PlaceRunConfig>(INITIAL_PLACE_CONFIG);
   const [companyConfig, setCompanyConfig] = useState<CompanyRunConfig>(INITIAL_COMPANY_CONFIG);
+  const [exploreConfig, setExploreConfig] = useState<ExploreRunConfig>(INITIAL_EXPLORE_CONFIG);
+  const [activeExploreCourse, setActiveExploreCourse] = useState<ExploreTopicCourse>(EXPLORE_COURSES.highway);
+  const [snackConfig, setSnackConfig] = useState<SnackRunConfig>(INITIAL_SNACK_CONFIG);
   const [activeMapTopic, setActiveMapTopic] = useState<'place' | 'company' | 'explore'>('place');
   const [activeExploreLabel, setActiveExploreLabel] = useState<string>('고속도로');
   const [activeLandmarkCourse, setActiveLandmarkCourse] = useState<LandmarkCourse>(LANDMARK_COURSES[0]);
@@ -132,6 +165,10 @@ export const App: React.FC = () => {
       document.title = '핫 플레이스 투어 설정 | WORD TYPING';
     } else if (view === 'company-setup') {
       document.title = '컴퍼니 투어 설정 | WORD TYPING';
+    } else if (view === 'explore-setup') {
+      document.title = `${activeExploreCourse.topicLabel} 운행 설정 | WORD TYPING`;
+    } else if (view === 'snack-setup') {
+      document.title = '스낵 타이핑 설정 | WORD TYPING';
     } else if (view === 'game') {
       document.title = `${line.name} 운행 중 | WORD TYPING`;
     } else if (view === 'landmark-game') {
@@ -147,7 +184,7 @@ export const App: React.FC = () => {
     } else {
       document.title = '싱글플레이 운행 결과 | WORD TYPING';
     }
-  }, [view, activeRunConfig.lineId, activeLandmarkCourse.name, activeTopicRun, activeMapTopic, activeExploreLabel]);
+  }, [view, activeRunConfig.lineId, activeLandmarkCourse.name, activeExploreCourse.topicLabel, activeTopicRun, activeMapTopic, activeExploreLabel]);
 
   const showToast = useCallback((message: string) => {
     setToastMsg(message);
@@ -225,22 +262,38 @@ export const App: React.FC = () => {
   };
 
   const handleSelectExploreCourse = (course: ExploreTopicCourse) => {
-    setActivePlaceConfig({
-      regionId: course.topicId,
+    setActiveExploreCourse(course);
+    setExploreConfig({
+      topicId: course.topicId,
+      groupId: 'all',
       playMode: 'typing',
       runMode: 'normal',
       sortOrder: 'route',
       count: course.landmarks.length,
     });
+    setView('explore-setup');
+  };
+
+  const handleStartExploreRun = (resolved: ExploreRunConfig) => {
+    const course = EXPLORE_COURSES[resolved.topicId];
+    const filteredLandmarks = resolveExploreRunList(course, resolved);
+    setExploreConfig(resolved);
+    setActivePlaceConfig({
+      regionId: resolved.groupId,
+      playMode: resolved.playMode,
+      runMode: resolved.runMode,
+      sortOrder: 'route',
+      count: resolved.count,
+    });
     setActiveMapTopic('explore');
     setActiveExploreLabel(course.topicLabel);
     setActiveLandmarkCourse({
-      id: course.id,
-      name: course.name,
-      subtitle: course.subtitle,
+      id: `${course.topicId}-${resolved.groupId}`,
+      name: resolved.groupId === 'all' ? course.allTitle : resolved.groupId,
+      subtitle: `${filteredLandmarks.length}곳 투어`,
       badge: course.badge,
       color: course.color,
-      landmarks: course.landmarks,
+      landmarks: filteredLandmarks,
     });
     setRunNonce((n) => n + 1);
     setView('landmark-game');
@@ -284,8 +337,8 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSelectTopicCourse = (topic: TypingTopic, course: TopicCourse) => {
-    setActiveTopicRun({ topicTitle: topic.title, course });
+  const handleStartSnackRun = (resolvedCourse: TopicCourse) => {
+    setActiveTopicRun({ topicTitle: SNACK_TOPIC.title, course: resolvedCourse });
     setRunNonce((n) => n + 1);
     setView('topic-game');
   };
@@ -310,6 +363,10 @@ export const App: React.FC = () => {
   const activeAccent =
     view === 'company-setup' || (view === 'landmark-game' && activeMapTopic === 'company')
       ? '#38bdf8'
+      : view === 'explore-setup'
+      ? activeExploreCourse.color
+      : view === 'snack-setup'
+      ? '#fb923c'
       : view === 'landmark-game' && activeMapTopic === 'explore'
       ? activeLandmarkCourse.color
       : view === 'landmark-game' || view === 'place-setup'
@@ -339,8 +396,8 @@ export const App: React.FC = () => {
           onSelectMetro={() => setView('setup')}
           onSelectCompany={() => setView('company-setup')}
           onSelectPlace={() => setView('place-setup')}
+          onSelectSnack={() => setView('snack-setup')}
           onSelectExploreCourse={handleSelectExploreCourse}
-          onSelectTopicCourse={handleSelectTopicCourse}
           onBack={() => setView('home')}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -356,6 +413,35 @@ export const App: React.FC = () => {
           userLevel={userLevel}
           onChangeConfig={setCompanyConfig}
           onStartRun={handleStartCompanyRun}
+          onBack={() => setView('mode-select')}
+          onOpenAuth={() => setAuthOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onShowToast={showToast}
+        />
+      )}
+
+      {view === 'explore-setup' && (
+        <ExploreSetupScreen
+          course={activeExploreCourse}
+          config={exploreConfig}
+          user={user}
+          userLevel={userLevel}
+          onChangeConfig={setExploreConfig}
+          onStartRun={handleStartExploreRun}
+          onBack={() => setView('mode-select')}
+          onOpenAuth={() => setAuthOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onShowToast={showToast}
+        />
+      )}
+
+      {view === 'snack-setup' && (
+        <SnackSetupScreen
+          config={snackConfig}
+          user={user}
+          userLevel={userLevel}
+          onChangeConfig={setSnackConfig}
+          onStartRun={handleStartSnackRun}
           onBack={() => setView('mode-select')}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -427,7 +513,7 @@ export const App: React.FC = () => {
               activeMapTopic === 'company'
                 ? 'company-setup'
                 : activeMapTopic === 'explore'
-                ? 'mode-select'
+                ? 'explore-setup'
                 : 'place-setup'
             )
           }
@@ -442,7 +528,7 @@ export const App: React.FC = () => {
           course={activeTopicRun.course}
           settings={settings}
           onFinish={handleFinishRun}
-          onExit={() => setView('mode-select')}
+          onExit={() => setView('snack-setup')}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
@@ -459,8 +545,10 @@ export const App: React.FC = () => {
                 ? 'company-setup'
                 : isPlaceLineId(lastResult.lineId)
                 ? 'place-setup'
-                : isTopicLineId(lastResult.lineId) || isExploreLineId(lastResult.lineId)
-                ? 'mode-select'
+                : isExploreLineId(lastResult.lineId)
+                ? 'explore-setup'
+                : isTopicLineId(lastResult.lineId)
+                ? 'snack-setup'
                 : 'setup'
             )
           }

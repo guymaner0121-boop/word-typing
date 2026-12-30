@@ -238,6 +238,10 @@ export const CompanySetupScreen: React.FC<CompanySetupScreenProps> = ({
         </aside>
       </main>
 
+      <div className="legal-disclaimer-bar">
+        표시된 상호·제품명은 각 권리자에게 있으며 본 서비스와 제휴 관계가 아닙니다.
+      </div>
+
       <footer className="place-setup-footer">
         <div className="place-summary-pill">
           <Building2 size={20} className="company-summary-icon" aria-hidden="true" />

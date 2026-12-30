@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
   Building2,
   CarFront,
@@ -8,7 +8,6 @@ import {
   SlidersHorizontal,
   Store,
   Trophy,
-  X,
 } from 'lucide-react';
 import {
   HIGHWAY_COURSE,
@@ -16,15 +15,8 @@ import {
   MOUNTAIN_COURSE,
   type ExploreTopicCourse,
 } from '../data/exploreTopics';
-import {
-  SNACK_TOPIC,
-  type TopicCourse,
-  type TypingTopic,
-} from '../data/typingTopics';
 import type { AuthUser } from '../types/metro';
 import { TopAppBar } from './TopAppBar';
-
-type CoursePickerKind = 'snack';
 
 interface SingleModeSelectScreenProps {
   user: AuthUser | null;
@@ -32,8 +24,8 @@ interface SingleModeSelectScreenProps {
   onSelectMetro?: () => void;
   onSelectCompany: () => void;
   onSelectPlace: () => void;
+  onSelectSnack: () => void;
   onSelectExploreCourse: (course: ExploreTopicCourse) => void;
-  onSelectTopicCourse: (topic: TypingTopic, course: TopicCourse) => void;
   onBack: () => void;
   onOpenAuth: () => void;
   onOpenSettings: () => void;
@@ -46,32 +38,14 @@ export const SingleModeSelectScreen: React.FC<SingleModeSelectScreenProps> = ({
   userLevel,
   onSelectCompany,
   onSelectPlace,
+  onSelectSnack,
   onSelectExploreCourse,
-  onSelectTopicCourse,
   onBack,
   onOpenAuth,
   onOpenSettings,
   onOpenRecords,
   onShowToast,
 }) => {
-  const [activePicker, setActivePicker] = useState<CoursePickerKind | null>(null);
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (activePicker !== null && !dialog.open) {
-      dialog.showModal();
-    } else if (activePicker === null && dialog.open) {
-      dialog.close();
-    }
-  }, [activePicker]);
-
-  const activeTopic: TypingTopic | null =
-    activePicker === 'snack' ? SNACK_TOPIC : null;
-
-  const pickerTitle = activeTopic ? `${activeTopic.title} 코스 선택` : '';
-
   return (
     <div className="mode-select-screen">
       <div className="setup-backdrop" aria-hidden="true" />
@@ -155,7 +129,7 @@ export const SingleModeSelectScreen: React.FC<SingleModeSelectScreenProps> = ({
             type="button"
             role="listitem"
             className="mode-card mode-card-rt-sm1"
-            onClick={() => setActivePicker('snack')}
+            onClick={onSelectSnack}
           >
             <span className="mode-badge-new">NEW</span>
             <span className="mode-icon-box icon-snack" aria-hidden="true">
@@ -192,63 +166,6 @@ export const SingleModeSelectScreen: React.FC<SingleModeSelectScreenProps> = ({
           </button>
         </div>
       </main>
-
-      {/* Shared Course Picker Dialog (Snack) */}
-      <dialog
-        ref={dialogRef}
-        className="metro-dialog more-modes-dialog"
-        aria-labelledby="course-picker-title"
-        onClose={() => setActivePicker(null)}
-        onPointerDown={(e) => {
-          const dialog = dialogRef.current;
-          if (!dialog) return;
-          const r = dialog.getBoundingClientRect();
-          if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
-            setActivePicker(null);
-          }
-        }}
-      >
-        <div className="dialog-header">
-          <h1 id="course-picker-title" className="dialog-title">
-            {pickerTitle}
-          </h1>
-          <button
-            type="button"
-            className="dialog-close-btn"
-            aria-label="닫기"
-            onClick={() => setActivePicker(null)}
-          >
-            <X size={20} />
-          </button>
-        </div>
-        <div className="dialog-body more-modes-list">
-          {activeTopic &&
-            activeTopic.courses.map((course) => (
-              <button
-                key={course.id}
-                type="button"
-                className="mode-card-btn topic-course-btn"
-                style={{ '--topic-accent': course.color } as React.CSSProperties}
-                onClick={() => {
-                  setActivePicker(null);
-                  onSelectTopicCourse(activeTopic, course);
-                }}
-              >
-                <span
-                  className="topic-course-badge"
-                  style={{ background: course.color }}
-                  aria-hidden="true"
-                >
-                  {course.badge}
-                </span>
-                <div>
-                  <strong>{course.name}</strong>
-                  <p>{course.subtitle}</p>
-                </div>
-              </button>
-            ))}
-        </div>
-      </dialog>
     </div>
   );
 };
