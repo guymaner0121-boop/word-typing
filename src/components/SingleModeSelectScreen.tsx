@@ -7,7 +7,6 @@ import {
   Mountain,
   SlidersHorizontal,
   Store,
-  TrainFront,
   Trophy,
   X,
 } from 'lucide-react';
@@ -30,7 +29,7 @@ type CoursePickerKind = 'snack';
 interface SingleModeSelectScreenProps {
   user: AuthUser | null;
   userLevel: number;
-  onSelectMetro: () => void;
+  onSelectMetro?: () => void;
   onSelectCompany: () => void;
   onSelectPlace: () => void;
   onSelectExploreCourse: (course: ExploreTopicCourse) => void;
@@ -45,7 +44,6 @@ interface SingleModeSelectScreenProps {
 export const SingleModeSelectScreen: React.FC<SingleModeSelectScreenProps> = ({
   user,
   userLevel,
-  onSelectMetro,
   onSelectCompany,
   onSelectPlace,
   onSelectExploreCourse,
@@ -90,24 +88,6 @@ export const SingleModeSelectScreen: React.FC<SingleModeSelectScreenProps> = ({
       />
 
       <main className="mode-select-main">
-        {/* Metro Typing preserved as a sleek full-width banner above the 6-card grid */}
-        <button
-          type="button"
-          className="mode-card mode-metro-strip"
-          onClick={onSelectMetro}
-        >
-          <span className="mode-metro-strip-left">
-            <span className="mode-icon-box icon-metro" aria-hidden="true">
-              <TrainFront size={34} strokeWidth={2.2} />
-            </span>
-            <span className="mode-metro-strip-text">
-              <strong className="mode-title">메트로 타이핑</strong>
-              <span className="mode-subtitle">서울 1~9호선 지하철역 이름 입력</span>
-            </span>
-          </span>
-          <span className="mode-badge-new mode-badge-inline">NEW</span>
-        </button>
-
         {/* Symmetrical 6-card bento grid (Left: Mountain/Market/Highway, Right: Company/Snack/Hot Place) */}
         <div className="mode-bento-grid-6" role="list" aria-label="타이핑 주제 선택">
           {/* Left Top-Left: Mountain Typing */}

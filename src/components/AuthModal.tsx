@@ -41,6 +41,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [tab, setTab] = useState<AuthTab>('signup');
   const [error, setError] = useState<string | null>(null);
+  const [notFoundEmail, setNotFoundEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Email login state
@@ -62,6 +63,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     if (!dialog) return;
     if (open && !dialog.open) {
       setError(null);
+      setNotFoundEmail(null);
       setEditingNickname(false);
       setNicknameDraft(user?.nickname ?? '');
       dialog.showModal();
@@ -82,11 +84,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotFoundEmail(null);
     setBusy(true);
     const res = await loginWithEmail(loginEmail, loginPassword);
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
+      if (res.code === 'not_found') {
+        setNotFoundEmail(loginEmail.trim().toLowerCase());
+      }
       return;
     }
     setLoginPassword('');
@@ -395,9 +401,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             {error && (
-              <p className="auth-error" role="alert">
-                {error}
-              </p>
+              <div className="auth-error" role="alert">
+                <p style={{ margin: 0 }}>{error}</p>
+                {notFoundEmail && (
+                  <button
+                    type="button"
+                    className="btn-ghost-sm"
+                    style={{ marginTop: 8, textDecoration: 'underline', color: '#93c5fd', padding: 0 }}
+                    onClick={() => {
+                      setSignupEmail(notFoundEmail);
+                      setError(null);
+                      setNotFoundEmail(null);
+                      setTab('signup');
+                    }}
+                  >
+                    {notFoundEmail} 로 지금 회원가입하기 →
+                  </button>
+                )}
+              </div>
             )}
 
             <button type="submit" className="btn-primary-full" disabled={busy}>
@@ -408,7 +429,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         )}
 
         <p className="auth-note">
-          계정과 운행 기록은 현재 브라우저에 저장됩니다.
+          계정과 운행 기록은 현재 브라우저 및 주소(도메인)에 저장됩니다.
         </p>
       </div>
     </dialog>
