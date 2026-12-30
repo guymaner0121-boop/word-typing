@@ -1,0 +1,16 @@
+{
+  "name": "워드 타이핑 (WORD TYPING)",
+  "short_name": "워드 타이핑",
+  "description": "메트로 · 컴퍼니 · 스낵 등 다양한 주제로 즐기는 한글 타이핑 웹앱",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#15181d",
+  "theme_color": "#00a84f",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
