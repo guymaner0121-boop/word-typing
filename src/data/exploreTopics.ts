@@ -133,7 +133,7 @@ export const MOUNTAIN_COURSE: ExploreTopicCourse = {
   topicLabel: '마운틴',
   allTitle: '전국 산',
   name: '대한민국 명산 투어',
-  subtitle: '전국 국립공원·대표 명산 150곳',
+  subtitle: '전국 국립공원·대표 명산 165곳',
   badge: '산',
   color: '#22c55e',
   colorSoft: 'rgba(34, 197, 94, 0.18)',
