@@ -120,7 +120,7 @@ export const App: React.FC = () => {
   const [activeExploreCourse, setActiveExploreCourse] = useState<ExploreTopicCourse>(EXPLORE_COURSES.highway);
   const [snackConfig, setSnackConfig] = useState<SnackRunConfig>(INITIAL_SNACK_CONFIG);
   const [activeMapTopic, setActiveMapTopic] = useState<'place' | 'company' | 'explore'>('place');
-  const [activeExploreLabel, setActiveExploreLabel] = useState<string>('고속도로');
+  const [activeExploreLabel, setActiveExploreLabel] = useState<string>('휴게소');
   const [activeLandmarkCourse, setActiveLandmarkCourse] = useState<LandmarkCourse>(LANDMARK_COURSES[0]);
   const [activeTopicRun, setActiveTopicRun] = useState<{ topicTitle: string; course: TopicCourse }>({
     topicTitle: SNACK_TOPIC.title,

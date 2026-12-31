@@ -105,7 +105,7 @@ export const SingleModeSelectScreen: React.FC<SingleModeSelectScreenProps> = ({
             <span className="mode-icon-box icon-highway" aria-hidden="true">
               <CarFront size={54} strokeWidth={2} />
             </span>
-            <strong className="mode-title">고속도로 타이핑</strong>
+            <strong className="mode-title">휴게소 타이핑</strong>
             <span className="mode-subtitle">전국 고속도로 휴게소 지도 투어</span>
           </button>
 
