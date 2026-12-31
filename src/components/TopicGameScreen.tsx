@@ -536,6 +536,12 @@ export const TopicGameScreen: React.FC<TopicGameScreenProps> = ({
               </button>
             </form>
           )}
+
+          {(topicTitle.includes('스낵') || topicTitle.includes('컴퍼니')) && (
+            <p className="legal-disclaimer-ingame">
+              표시된 상호·제품명은 각 권리자에게 있으며 본 서비스와 제휴 관계가 아닙니다.
+            </p>
+          )}
         </div>
       </main>
 

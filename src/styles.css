@@ -4308,12 +4308,31 @@ dialog.exit-confirm-dialog {
 
 /* ==================== Legal Disclaimer Bar (Company & Snack Only) ==================== */
 .legal-disclaimer-bar {
+  position: relative;
+  z-index: 15;
+  flex-shrink: 0;
   text-align: center;
-  padding: 6px 20px 14px;
-  font-size: 11.5px;
+  padding: 8px 20px;
+  font-size: 12px;
   line-height: 1.45;
-  color: rgba(148, 163, 184, 0.78);
+  color: rgba(203, 213, 225, 0.88);
+  background: rgba(13, 17, 24, 0.86);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
   letter-spacing: -0.01em;
+}
+
+.legal-disclaimer-ingame {
+  position: relative;
+  z-index: 15;
+  text-align: center;
+  margin-top: 10px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(13, 17, 24, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(203, 213, 225, 0.85);
 }
 
 /* ==================== Snack Watercolor Illustration Card ==================== */

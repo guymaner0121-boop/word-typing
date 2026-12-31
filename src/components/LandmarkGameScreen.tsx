@@ -682,6 +682,12 @@ export const LandmarkGameScreen: React.FC<LandmarkGameScreenProps> = ({
             </button>
           </form>
         )}
+
+        {topicLabel === '컴퍼니' && (
+          <p className="legal-disclaimer-ingame">
+            표시된 상호·제품명은 각 권리자에게 있으며 본 서비스와 제휴 관계가 아닙니다.
+          </p>
+        )}
       </section>
 
       <ExitConfirmModal
