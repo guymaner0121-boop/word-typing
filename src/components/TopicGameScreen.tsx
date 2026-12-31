@@ -423,6 +423,17 @@ export const TopicGameScreen: React.FC<TopicGameScreenProps> = ({
             </div>
           </div>
 
+          {currentWord.image && (
+            <div className="snack-art-card" key={currentWord.code}>
+              <img
+                src={currentWord.image}
+                alt={`${currentWord.name} 수채화 일러스트`}
+                className="snack-art-img"
+                loading="eager"
+              />
+            </div>
+          )}
+
           <div
             className={`topic-signboard ${evaluation.isExactMatch ? 'is-complete' : ''} ${
               shakeError ? 'shake-error' : ''
