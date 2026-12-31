@@ -4366,3 +4366,30 @@ dialog.exit-confirm-dialog {
   }
 }
 
+/* ==================== Auth Login Switch Link ==================== */
+.auth-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.auth-switch-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #38bdf8;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease, text-decoration 0.15s ease;
+}
+
+.auth-switch-link:hover {
+  opacity: 0.88;
+  text-decoration: underline;
+}

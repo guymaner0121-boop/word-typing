@@ -39,7 +39,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [tab, setTab] = useState<AuthTab>('signup');
+  const [tab, setTab] = useState<AuthTab>('login');
   const [error, setError] = useState<string | null>(null);
   const [notFoundEmail, setNotFoundEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,6 +62,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      setTab('login');
       setError(null);
       setNotFoundEmail(null);
       setEditingNickname(false);
@@ -158,7 +159,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </button>
       </div>
 
-      {!user && (
+      {!user && tab === 'signup' && (
         <div className="dialog-tabs auth-tabs" role="tablist" aria-label="계정 메뉴">
           <button
             type="button"
@@ -176,8 +177,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'login'}
-            className={`dialog-tab ${tab === 'login' ? 'active' : ''}`}
+            aria-selected={false}
+            className="dialog-tab"
             onClick={() => {
               setError(null);
               setTab('login');
@@ -425,12 +426,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <Mail size={17} aria-hidden="true" />
               <span>{busy ? '로그인 중...' : '로그인'}</span>
             </button>
+
+            <div className="auth-switch-row">
+              <span>아직 회원가입 안 하셨나요?</span>
+              <button
+                type="button"
+                className="auth-switch-link"
+                onClick={() => {
+                  setError(null);
+                  setNotFoundEmail(null);
+                  setTab('signup');
+                }}
+              >
+                회원가입하기
+              </button>
+            </div>
           </form>
         )}
 
-        <p className="auth-note">
-          계정과 운행 기록은 현재 브라우저 및 주소(도메인)에 저장됩니다.
-        </p>
+        {(user || tab === 'signup') && (
+          <p className="auth-note">
+            계정과 운행 기록은 현재 브라우저 및 주소(도메인)에 저장됩니다.
+          </p>
+        )}
       </div>
     </dialog>
   );
