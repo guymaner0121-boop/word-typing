@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
+import { BasicPracticeScreen } from './components/BasicPracticeScreen';
 import { CompanySetupScreen } from './components/CompanySetupScreen';
 import { ExploreSetupScreen } from './components/ExploreSetupScreen';
 import { GameplayScreen } from './components/GameplayScreen';
@@ -55,6 +56,7 @@ import {
 
 type ViewName =
   | 'home'
+  | 'basic-practice'
   | 'mode-select'
   | 'multi-lobby'
   | 'multi-room'
@@ -174,6 +176,8 @@ export const App: React.FC = () => {
     const line = SEOUL_LINES.find((l) => l.id === activeRunConfig.lineId) ?? DEFAULT_LINE;
     if (view === 'home') {
       document.title = '워드 타이핑 (WORD TYPING)';
+    } else if (view === 'basic-practice') {
+      document.title = '기본 타자 연습 | WORD TYPING';
     } else if (view === 'mode-select') {
       document.title = '싱글 플레이 | WORD TYPING';
     } else if (view === 'multi-lobby') {
@@ -382,7 +386,9 @@ export const App: React.FC = () => {
   };
 
   const activeAccent =
-    view === 'company-setup' || (view === 'landmark-game' && activeMapTopic === 'company')
+    view === 'basic-practice'
+      ? '#34d399'
+      : view === 'company-setup' || (view === 'landmark-game' && activeMapTopic === 'company')
       ? '#38bdf8'
       : view === 'explore-setup'
       ? activeExploreCourse.color
@@ -404,9 +410,23 @@ export const App: React.FC = () => {
           userLevel={userLevel}
           onStartSingle={() => setView('mode-select')}
           onStartMulti={() => setView('multi-lobby')}
+          onStartPractice={() => setView('basic-practice')}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenRecords={() => setRecordsOpen(true)}
+          onShowToast={showToast}
+        />
+      )}
+
+      {view === 'basic-practice' && (
+        <BasicPracticeScreen
+          user={user}
+          userLevel={userLevel}
+          settings={settings}
+          onSaveResult={(result) => setRecords(appendRecord(result, userId))}
+          onBack={() => setView('home')}
+          onOpenAuth={() => setAuthOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onShowToast={showToast}
         />
       )}

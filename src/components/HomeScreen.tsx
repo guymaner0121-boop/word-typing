@@ -1,7 +1,7 @@
 import React from 'react';
 import {
+  Keyboard,
   MessageSquare,
-  TrainFront,
   Trophy,
   User,
   Users,
@@ -14,6 +14,7 @@ interface HomeScreenProps {
   userLevel: number;
   onStartSingle: () => void;
   onStartMulti: () => void;
+  onStartPractice: () => void;
   onOpenAuth: () => void;
   onOpenSettings: () => void;
   onOpenRecords: () => void;
@@ -25,6 +26,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   userLevel,
   onStartSingle,
   onStartMulti,
+  onStartPractice,
   onOpenAuth,
   onOpenSettings,
   onOpenRecords,
@@ -80,13 +82,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               type="button"
               className="lobby-primary-item lobby-lounge-item"
-              onClick={() => notifySoon('메트로 라운지')}
+              onClick={onStartPractice}
             >
               <span className="lobby-icon-wrap" aria-hidden="true">
-                <TrainFront size={23} strokeWidth={2.2} />
+                <Keyboard size={23} strokeWidth={2.2} />
               </span>
-              <span className="lobby-lounge-label">메트로 라운지</span>
-              <span className="lobby-pill pill-green">메타버스</span>
+              <span className="lobby-lounge-label">기본 타자 연습</span>
+              <span className="lobby-pill pill-green">기본</span>
             </button>
           </div>
 
