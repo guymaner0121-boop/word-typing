@@ -75,6 +75,41 @@ rules_version = '2';
 //   - passwordHash: string (1..128 chars) - salted SHA-256 admin password hash
 //   - updatedAt: int (> 0 && <= 9999999999999) - epoch ms
 //
+// Collection: multi_rooms/{roomId}
+// Document ID: room code (4..20 chars, matches `id` field)
+// Fields (all required):
+//   - id: string (4..20 chars, immutable) - room code matching roomId
+//   - title: string (1..40 chars) - room title
+//   - hostId: string (1..80 chars) - current host player ID
+//   - hostNickname: string (1..24 chars) - current host display name
+//   - topicId: string ('place' | 'mountain' | 'market' | 'highway' | 'company' | 'snack')
+//   - topicLabel: string (1..30 chars) - localized topic label
+//   - topicColor: string (1..30 chars) - UI theme color
+//   - courseLabel: string (1..80 chars) - course & word count summary
+//   - mode: string ('normal' | 'memory' | 'english')
+//   - visibility: string ('public' | 'private')
+//   - password: string (0..24 chars) - room join passcode (empty for public rooms)
+//   - maxPlayers: int (2..8) - room capacity
+//   - status: string ('waiting' | 'countdown' | 'playing' | 'finished')
+//   - words: list (size 1..40) - race word objects
+//   - players: list (size 0..8, <= maxPlayers) - joined player & bot state objects
+//   - chat: list (size 0..40) - recent waiting-room chat messages
+//   - startedAt: int (0..9999999999999) - epoch ms race start timestamp (0 when waiting)
+//   - createdAt: int (> 0 && <= 9999999999999, immutable) - epoch ms
+//   - updatedAt: int (> 0 && <= 9999999999999) - epoch ms
+//
+// Collection: multi_stats/{userId}
+// Document ID: player ID (1..80 chars, matches `userId` field)
+// Fields (all required; delete disallowed):
+//   - userId: string (1..80 chars, immutable) - player ID matching userId
+//   - nickname: string (1..24 chars) - player display name
+//   - totalWins: int (0..1000000, <= totalGames) - lifetime multiplayer wins
+//   - todayWins: int (0..100000, <= totalWins) - daily multiplayer wins
+//   - todayDate: string (8..12 chars) - YYYY-MM-DD local date key
+//   - totalGames: int (0..1000000) - lifetime multiplayer games completed
+//   - bestCpm: int (0..5000) - best multiplayer CPM
+//   - updatedAt: int (> 0 && <= 9999999999999) - epoch ms
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -141,6 +176,10 @@ service cloud.firestore {
     function isValidOptionalStringIn(data, field, allowedValues) {
       return !(field in data) ||
         (data[field] is string && data[field] in allowedValues);
+    }
+
+    function isValidListRange(val, minSize, maxSize) {
+      return val is list && val.size() >= minSize && val.size() <= maxSize;
     }
 
     // ===============================================================
@@ -259,6 +298,104 @@ service cloud.firestore {
         data.updatedAt is int && data.updatedAt > 0 && data.updatedAt <= 9999999999999;
     }
 
+    function isValidMultiRoom(data) {
+      return hasOnlyAllowedFields([
+          'id',
+          'title',
+          'hostId',
+          'hostNickname',
+          'topicId',
+          'topicLabel',
+          'topicColor',
+          'courseLabel',
+          'mode',
+          'visibility',
+          'password',
+          'maxPlayers',
+          'status',
+          'words',
+          'players',
+          'chat',
+          'startedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'title',
+          'hostId',
+          'hostNickname',
+          'topicId',
+          'topicLabel',
+          'topicColor',
+          'courseLabel',
+          'mode',
+          'visibility',
+          'password',
+          'maxPlayers',
+          'status',
+          'words',
+          'players',
+          'chat',
+          'startedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidString(data.id, 4, 20) &&
+        isValidString(data.title, 1, 40) &&
+        isValidString(data.hostId, 1, 80) &&
+        isValidString(data.hostNickname, 1, 24) &&
+        data.topicId is string && data.topicId in ['place', 'mountain', 'market', 'highway', 'company', 'snack'] &&
+        isValidString(data.topicLabel, 1, 30) &&
+        isValidString(data.topicColor, 1, 30) &&
+        isValidString(data.courseLabel, 1, 80) &&
+        data.mode is string && data.mode in ['normal', 'memory', 'english'] &&
+        data.visibility is string && data.visibility in ['public', 'private'] &&
+        isValidString(data.password, 0, 24) &&
+        isValidIntRange(data.maxPlayers, 2, 8) &&
+        data.status is string && data.status in ['waiting', 'countdown', 'playing', 'finished'] &&
+        isValidListRange(data.words, 1, 40) &&
+        isValidListRange(data.players, 0, 8) &&
+        data.players.size() <= data.maxPlayers &&
+        isValidListRange(data.chat, 0, 40) &&
+        isValidIntRange(data.startedAt, 0, 9999999999999) &&
+        isValidIntRange(data.createdAt, 1, 9999999999999) &&
+        isValidIntRange(data.updatedAt, 1, 9999999999999);
+    }
+
+    function isValidMultiStats(data) {
+      return hasOnlyAllowedFields([
+          'userId',
+          'nickname',
+          'totalWins',
+          'todayWins',
+          'todayDate',
+          'totalGames',
+          'bestCpm',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'userId',
+          'nickname',
+          'totalWins',
+          'todayWins',
+          'todayDate',
+          'totalGames',
+          'bestCpm',
+          'updatedAt'
+        ]) &&
+        isValidString(data.userId, 1, 80) &&
+        isValidString(data.nickname, 1, 24) &&
+        isValidIntRange(data.totalWins, 0, 1000000) &&
+        isValidIntRange(data.todayWins, 0, 100000) &&
+        data.todayWins <= data.totalWins &&
+        isValidString(data.todayDate, 8, 12) &&
+        isValidIntRange(data.totalGames, 0, 1000000) &&
+        data.totalWins <= data.totalGames &&
+        isValidIntRange(data.bestCpm, 0, 5000) &&
+        isValidIntRange(data.updatedAt, 1, 9999999999999);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -288,6 +425,28 @@ service cloud.firestore {
       allow list: if false;
       allow create: if docId == 'admin' && isValidAdminConfig(request.resource.data);
       allow update: if docId == 'admin' && isValidAdminConfig(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Multiplayer rooms (lobby browsing, room creation, join/leave, chat, race progress, rematch, cleanup)
+    match /multi_rooms/{roomId} {
+      allow read: if true;
+      allow create: if isValidString(roomId, 4, 20) &&
+        request.resource.data.id == roomId &&
+        isValidMultiRoom(request.resource.data);
+      allow update: if isValidMultiRoom(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if true;
+    }
+
+    // Multiplayer per-player stats & live leaderboard (create/update allowed, delete disallowed)
+    match /multi_stats/{userId} {
+      allow read: if true;
+      allow create: if isValidString(userId, 1, 80) &&
+        request.resource.data.userId == userId &&
+        isValidMultiStats(request.resource.data);
+      allow update: if isValidMultiStats(request.resource.data) &&
+        areImmutableFieldsUnchanged(['userId']);
       allow delete: if false;
     }
 

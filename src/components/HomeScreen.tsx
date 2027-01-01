@@ -13,6 +13,7 @@ interface HomeScreenProps {
   user: AuthUser | null;
   userLevel: number;
   onStartSingle: () => void;
+  onStartMulti: () => void;
   onOpenAuth: () => void;
   onOpenSettings: () => void;
   onOpenRecords: () => void;
@@ -23,6 +24,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   user,
   userLevel,
   onStartSingle,
+  onStartMulti,
   onOpenAuth,
   onOpenSettings,
   onOpenRecords,
@@ -66,12 +68,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               type="button"
               className="lobby-primary-item"
-              onClick={() => notifySoon('멀티 플레이')}
+              onClick={onStartMulti}
             >
               <span className="lobby-icon-wrap" aria-hidden="true">
                 <Users size={24} strokeWidth={2.2} />
               </span>
               <span className="lobby-primary-label">멀티 플레이</span>
+              <span className="lobby-pill pill-green">LIVE</span>
             </button>
 
             <button

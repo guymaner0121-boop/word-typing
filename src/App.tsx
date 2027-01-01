@@ -5,6 +5,8 @@ import { ExploreSetupScreen } from './components/ExploreSetupScreen';
 import { GameplayScreen } from './components/GameplayScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { LandmarkGameScreen } from './components/LandmarkGameScreen';
+import { MultiLobbyScreen } from './components/MultiLobbyScreen';
+import { MultiRoomScreen } from './components/MultiRoomScreen';
 import { PlaceSetupScreen } from './components/PlaceSetupScreen';
 import { RecordsModal } from './components/RecordsModal';
 import { ResultScreen } from './components/ResultScreen';
@@ -39,6 +41,7 @@ import { SEOUL_LINES } from './data/seoulLines';
 import { SNACK_TOPIC, type TopicCourse } from './data/typingTopics';
 import type { AuthUser, GameSettings, RunConfig, RunResult } from './types/metro';
 import { getCurrentUser, logoutUser } from './utils/auth';
+import { resolveMultiIdentity } from './utils/multiplayer';
 import {
   appendRecord,
   clearRecords,
@@ -53,6 +56,8 @@ import {
 type ViewName =
   | 'home'
   | 'mode-select'
+  | 'multi-lobby'
+  | 'multi-room'
   | 'setup'
   | 'place-setup'
   | 'company-setup'
@@ -132,6 +137,8 @@ export const App: React.FC = () => {
 
   const [user, setUser] = useState<AuthUser | null>(() => getCurrentUser());
   const userId = user?.id;
+  const multiIdentity = useMemo(() => resolveMultiIdentity(user), [user]);
+  const [activeMultiRoom, setActiveMultiRoom] = useState<{ roomId: string; spectating: boolean } | null>(null);
 
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [favorites, setFavorites] = useState<string[]>(() => loadFavorites(getCurrentUser()?.id));
@@ -169,6 +176,10 @@ export const App: React.FC = () => {
       document.title = '워드 타이핑 (WORD TYPING)';
     } else if (view === 'mode-select') {
       document.title = '싱글 플레이 | WORD TYPING';
+    } else if (view === 'multi-lobby') {
+      document.title = '멀티플레이 로비 | WORD TYPING';
+    } else if (view === 'multi-room') {
+      document.title = '멀티플레이 대기실 · 레이스 | WORD TYPING';
     } else if (view === 'setup') {
       document.title = '메트로 운행 설정 | WORD TYPING';
     } else if (view === 'place-setup') {
@@ -392,9 +403,41 @@ export const App: React.FC = () => {
           user={user}
           userLevel={userLevel}
           onStartSingle={() => setView('mode-select')}
+          onStartMulti={() => setView('multi-lobby')}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenRecords={() => setRecordsOpen(true)}
+          onShowToast={showToast}
+        />
+      )}
+
+      {view === 'multi-lobby' && (
+        <MultiLobbyScreen
+          user={user}
+          userLevel={userLevel}
+          identity={multiIdentity}
+          onEnterRoom={(roomId, spectating) => {
+            setActiveMultiRoom({ roomId, spectating });
+            setView('multi-room');
+          }}
+          onBack={() => setView('home')}
+          onOpenAuth={() => setAuthOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onShowToast={showToast}
+        />
+      )}
+
+      {view === 'multi-room' && activeMultiRoom && (
+        <MultiRoomScreen
+          roomId={activeMultiRoom.roomId}
+          identity={multiIdentity}
+          spectatingInitial={activeMultiRoom.spectating}
+          settings={settings}
+          onExit={() => {
+            setActiveMultiRoom(null);
+            setView('multi-lobby');
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
           onShowToast={showToast}
         />
       )}
