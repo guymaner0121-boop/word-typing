@@ -1,0 +1,299 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Project: word-typing-db-2026 (Cloud Firestore default database)
+//
+// SECURITY ARCHITECTURE NOTE:
+// This application runs as a static GitHub Pages client using custom
+// client-side email/password authentication (salted SHA-256 hashes)
+// because Firebase Authentication (Identity Toolkit) is not enabled
+// on this project. Consequently, `request.auth` is null for web
+// clients, and Firestore Security Rules cannot cryptographically
+// enforce per-user or admin identity server-side.
+//
+// These prototype rules enforce defense-in-depth at the data layer:
+//   - Strict default-deny on all unspecified paths
+//   - Strict field allowlists (`hasOnly`) and required field checks
+//   - Strict CEL type checks, enum checks, and string/numeric bounds
+//     to prevent schema pollution, type juggling, and 1MB DoS payloads
+//   - Immutable identity/creation fields on account updates
+//   - Append-only/no-update semantics on `records`
+//   - Single-document scoping (`admin`), no `list`, and no `delete` on `app_config`
+//
+// Before broad production launch, enable Firebase Auth (e.g., Email/Password
+// or Google Sign-In) with Custom Claims for admins so read/write/delete rules
+// can enforce cryptographic ownership (`isOwner`) and RBAC (`isAdmin`) and
+// isolate PII (`email`) and credential hashes from client reads.
+//
+// ---------------------------------------------------------------
+// Collection: accounts/{accountId}
+// Document ID: account identifier (1..128 chars)
+// Fields:
+//   - id: string (required, 1..80 chars, immutable) - stable account ID
+//   - email: string (required, 3..120 chars, valid email format, immutable)
+//   - nickname: string (required, 2..12 chars) - player display name
+//   - provider: string (required, must equal 'email', immutable)
+//   - createdAt: number (required, > 0 && <= 9999999999999, immutable) - epoch ms
+//   - passwordHash: string (required, 1..128 chars) - salted SHA-256 or fallback hash
+//   - passwordAlgo: string (optional, 'sha256' | 'fallback')
+//   - runCount: int (optional, 0..1000000)
+//   - totalCompleted: int (optional, 0..100000000)
+//   - bestCpm: int (optional, 0..5000)
+//   - lastPlayedAt: int (optional, 0..9999999999999) - epoch ms
+//
+// Collection: records/{recordId}
+// Document ID: auto-generated or client-generated record ID
+// Fields (all required; updates disallowed):
+//   - userId: string (1..80 chars)
+//   - lineId: string (1..80 chars)
+//   - lineName: string (1..80 chars)
+//   - lineFullName: string (1..120 chars)
+//   - lineBadge: string (1..12 chars)
+//   - lineColor: string (1..30 chars)
+//   - directionLabel: string (1..80 chars)
+//   - playMode: string (1..30 chars)
+//   - runMode: string (1..30 chars)
+//   - startStation: string (1..80 chars)
+//   - endStation: string (1..80 chars)
+//   - finalStation: string (1..80 chars)
+//   - completedStations: int (0..1000)
+//   - totalStations: int (1..1000)
+//   - elapsedMs: number (0..86400000) - supports int or float ms from performance.now()
+//   - cpm: int (0..5000)
+//   - accuracy: number (0..100)
+//   - typos: int (0..100000)
+//   - transfersUsed: int (0..1000)
+//   - status: string ('completed' | 'timeout' | 'caught')
+//   - timestamp: int (> 0 && <= 9999999999999) - epoch ms
+//
+// Collection: app_config/{docId} (strictly docId == 'admin')
+// Document ID: 'admin'
+// Fields (all required; list and delete disallowed):
+//   - passwordHash: string (1..128 chars) - salted SHA-256 admin password hash
+//   - updatedAt: int (> 0 && <= 9999999999999) - epoch ms
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Auth & ownership helpers (ready for Firebase Auth migration)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        (isAuthenticated() && request.resource.data.uid == request.auth.uid);
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Schema & field presence helpers
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Type, length, format, and range helpers
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidEmail(email) {
+      return isValidString(email, 3, 120) &&
+        email.matches('^[^ @]+@[^ @]+[.][^ @]+$');
+    }
+
+    function isValidIntRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidOptionalIntRange(data, field, minVal, maxVal) {
+      return !(field in data) || isValidIntRange(data[field], minVal, maxVal);
+    }
+
+    function isValidOptionalStringIn(data, field, allowedValues) {
+      return !(field in data) ||
+        (data[field] is string && data[field] in allowedValues);
+    }
+
+    // ===============================================================
+    // Domain Validators (called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidAccount(data) {
+      return hasOnlyAllowedFields([
+          'id',
+          'email',
+          'nickname',
+          'provider',
+          'createdAt',
+          'passwordHash',
+          'passwordAlgo',
+          'runCount',
+          'totalCompleted',
+          'bestCpm',
+          'lastPlayedAt'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'email',
+          'nickname',
+          'provider',
+          'createdAt',
+          'passwordHash'
+        ]) &&
+        isValidString(data.id, 1, 80) &&
+        isValidEmail(data.email) &&
+        isValidString(data.nickname, 2, 12) &&
+        data.provider is string && data.provider == 'email' &&
+        data.createdAt is number && data.createdAt > 0 && data.createdAt <= 9999999999999 &&
+        isValidString(data.passwordHash, 1, 128) &&
+        isValidOptionalStringIn(data, 'passwordAlgo', ['sha256', 'fallback']) &&
+        isValidOptionalIntRange(data, 'runCount', 0, 1000000) &&
+        isValidOptionalIntRange(data, 'totalCompleted', 0, 100000000) &&
+        isValidOptionalIntRange(data, 'bestCpm', 0, 5000) &&
+        isValidOptionalIntRange(data, 'lastPlayedAt', 0, 9999999999999);
+    }
+
+    function isValidRecord(data) {
+      return hasOnlyAllowedFields([
+          'userId',
+          'lineId',
+          'lineName',
+          'lineFullName',
+          'lineBadge',
+          'lineColor',
+          'directionLabel',
+          'playMode',
+          'runMode',
+          'startStation',
+          'endStation',
+          'finalStation',
+          'completedStations',
+          'totalStations',
+          'elapsedMs',
+          'cpm',
+          'accuracy',
+          'typos',
+          'transfersUsed',
+          'status',
+          'timestamp'
+        ]) &&
+        hasRequiredFields([
+          'userId',
+          'lineId',
+          'lineName',
+          'lineFullName',
+          'lineBadge',
+          'lineColor',
+          'directionLabel',
+          'playMode',
+          'runMode',
+          'startStation',
+          'endStation',
+          'finalStation',
+          'completedStations',
+          'totalStations',
+          'elapsedMs',
+          'cpm',
+          'accuracy',
+          'typos',
+          'transfersUsed',
+          'status',
+          'timestamp'
+        ]) &&
+        isValidString(data.userId, 1, 80) &&
+        isValidString(data.lineId, 1, 80) &&
+        isValidString(data.lineName, 1, 80) &&
+        isValidString(data.lineFullName, 1, 120) &&
+        isValidString(data.lineBadge, 1, 12) &&
+        isValidString(data.lineColor, 1, 30) &&
+        isValidString(data.directionLabel, 1, 80) &&
+        isValidString(data.playMode, 1, 30) &&
+        isValidString(data.runMode, 1, 30) &&
+        isValidString(data.startStation, 1, 80) &&
+        isValidString(data.endStation, 1, 80) &&
+        isValidString(data.finalStation, 1, 80) &&
+        isValidIntRange(data.completedStations, 0, 1000) &&
+        isValidIntRange(data.totalStations, 1, 1000) &&
+        isValidNumberRange(data.elapsedMs, 0, 86400000) &&
+        isValidIntRange(data.cpm, 0, 5000) &&
+        isValidNumberRange(data.accuracy, 0, 100) &&
+        isValidIntRange(data.typos, 0, 100000) &&
+        isValidIntRange(data.transfersUsed, 0, 1000) &&
+        data.status is string && data.status in ['completed', 'timeout', 'caught'] &&
+        data.timestamp is int && data.timestamp > 0 && data.timestamp <= 9999999999999;
+    }
+
+    function isValidAdminConfig(data) {
+      return hasOnlyAllowedFields(['passwordHash', 'updatedAt']) &&
+        hasRequiredFields(['passwordHash', 'updatedAt']) &&
+        isValidString(data.passwordHash, 1, 128) &&
+        data.updatedAt is int && data.updatedAt > 0 && data.updatedAt <= 9999999999999;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User accounts (signup, login lookup, nickname/stats update, admin reset/delete)
+    match /accounts/{accountId} {
+      allow read: if true;
+      allow create: if isValidString(accountId, 1, 128) &&
+        isValidAccount(request.resource.data);
+      allow update: if isValidAccount(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'email', 'createdAt', 'provider']);
+      allow delete: if true;
+    }
+
+    // Play records (append-only runs; clearing allowed, in-place modification denied)
+    match /records/{recordId} {
+      allow read: if true;
+      allow create: if isValidString(recordId, 1, 128) &&
+        isValidRecord(request.resource.data);
+      allow update: if false;
+      allow delete: if true;
+    }
+
+    // Admin configuration (strictly scoped to single document 'admin')
+    match /app_config/{docId} {
+      allow get: if docId == 'admin';
+      allow list: if false;
+      allow create: if docId == 'admin' && isValidAdminConfig(request.resource.data);
+      allow update: if docId == 'admin' && isValidAdminConfig(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Default deny all other collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

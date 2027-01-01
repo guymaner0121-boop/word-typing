@@ -1,8 +1,33 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  type Unsubscribe,
+} from 'firebase/firestore';
 import type { AuthUser } from '../types/metro';
+import { db } from './firebase';
 
 export interface StoredAccount extends AuthUser {
   passwordHash: string;
   passwordAlgo?: 'sha256' | 'fallback';
+  runCount?: number;
+  totalCompleted?: number;
+  bestCpm?: number;
+  lastPlayedAt?: number;
+}
+
+export interface AdminAccountView extends AuthUser {
+  runCount: number;
+  totalCompleted: number;
+  bestCpm: number;
+  lastPlayedAt: number | null;
 }
 
 export const USERS_KEY = 'metrotyping_users_v1';
@@ -12,18 +37,59 @@ const ADMIN_PW_KEY = 'wordtyping_admin_pw_v1';
 export const DEFAULT_ADMIN_PASSWORD = 'admin1234';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ACCOUNTS_COL = 'accounts';
+const ADMIN_CONFIG_COL = 'app_config';
+const ADMIN_CONFIG_DOC = 'admin';
 
 export type AuthResult =
   | { ok: true; user: AuthUser }
-  | { ok: false; error: string; code?: 'invalid' | 'exists' | 'not_found' | 'wrong_password' | 'storage_error' };
+  | {
+      ok: false;
+      error: string;
+      code?: 'invalid' | 'exists' | 'not_found' | 'wrong_password' | 'storage_error';
+    };
 
 function normalizeEmail(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
 function sanitizeUser(account: StoredAccount): AuthUser {
-  const { passwordHash: _ignored, passwordAlgo: _algo, ...user } = account;
-  return user;
+  return {
+    id: account.id,
+    email: account.email,
+    nickname: account.nickname,
+    provider: 'email',
+    createdAt: account.createdAt,
+  };
+}
+
+function toAdminView(account: StoredAccount): AdminAccountView {
+  return {
+    ...sanitizeUser(account),
+    runCount: typeof account.runCount === 'number' ? account.runCount : 0,
+    totalCompleted: typeof account.totalCompleted === 'number' ? account.totalCompleted : 0,
+    bestCpm: typeof account.bestCpm === 'number' ? account.bestCpm : 0,
+    lastPlayedAt:
+      typeof account.lastPlayedAt === 'number' && account.lastPlayedAt > 0
+        ? account.lastPlayedAt
+        : null,
+  };
+}
+
+function toFirestoreAccountPayload(account: StoredAccount): Record<string, unknown> {
+  return {
+    id: account.id,
+    email: normalizeEmail(account.email),
+    nickname: account.nickname.trim(),
+    provider: 'email',
+    createdAt: Math.trunc(account.createdAt || Date.now()),
+    passwordHash: account.passwordHash,
+    passwordAlgo: account.passwordAlgo === 'fallback' ? 'fallback' : 'sha256',
+    runCount: Math.max(0, Math.trunc(account.runCount ?? 0)),
+    totalCompleted: Math.max(0, Math.trunc(account.totalCompleted ?? 0)),
+    bestCpm: Math.min(5000, Math.max(0, Math.trunc(account.bestCpm ?? 0))),
+    lastPlayedAt: Math.max(0, Math.trunc(account.lastPlayedAt ?? 0)),
+  };
 }
 
 function parseAccountList(raw: string | null): StoredAccount[] {
@@ -57,7 +123,6 @@ export function readAccounts(): StoredAccount[] {
     const primary = parseAccountList(localStorage.getItem(USERS_KEY));
     const backup = parseAccountList(localStorage.getItem(USERS_BACKUP_KEY));
     if (primary.length === 0 && backup.length > 0) {
-      // Recover accounts automatically if primary key was cleared or corrupted
       writeAccounts(backup);
       return backup;
     }
@@ -78,11 +143,17 @@ function writeAccounts(accounts: StoredAccount[]): boolean {
     const serialized = JSON.stringify(accounts);
     localStorage.setItem(USERS_KEY, serialized);
     localStorage.setItem(USERS_BACKUP_KEY, serialized);
-    // Verify write actually persisted
     return localStorage.getItem(USERS_KEY) !== null;
   } catch {
     return false;
   }
+}
+
+function upsertLocalAccount(account: StoredAccount): void {
+  const existing = readAccounts().filter(
+    (a) => a.id !== account.id && normalizeEmail(a.email) !== normalizeEmail(account.email)
+  );
+  writeAccounts([account, ...existing]);
 }
 
 function writeSession(user: AuthUser | null): void {
@@ -135,7 +206,6 @@ export async function hashPassword(password: string): Promise<string> {
 async function matchesPassword(account: StoredAccount, password: string): Promise<boolean> {
   const currentHash = await hashPassword(password);
   if (account.passwordHash === currentHash) return true;
-  // Cross-compatibility in case account was created under fallback hash on HTTP/webview
   if (account.passwordHash === fallbackHash(password)) return true;
   return false;
 }
@@ -169,6 +239,19 @@ export function logoutUser(): void {
   writeSession(null);
 }
 
+async function findCloudAccountByEmail(email: string): Promise<StoredAccount | null> {
+  const q = query(collection(db, ACCOUNTS_COL), where('email', '==', email));
+  const snap = await getDocs(q);
+  if (snap.empty) return null;
+  const data = snap.docs[0].data() as StoredAccount;
+  return {
+    ...data,
+    id: data.id || snap.docs[0].id,
+    email: normalizeEmail(data.email),
+    provider: 'email',
+  };
+}
+
 export async function registerWithEmail(
   emailRaw: string,
   nicknameRaw: string,
@@ -187,10 +270,29 @@ export async function registerWithEmail(
     return { ok: false, code: 'invalid', error: '비밀번호는 6자 이상으로 입력해 주세요.' };
   }
 
-  const accounts = readAccounts();
-  const exists = accounts.some((a) => normalizeEmail(a.email) === email);
-  if (exists) {
-    return { ok: false, code: 'exists', error: '이미 가입된 이메일 주소입니다. 로그인 탭을 이용해 주세요.' };
+  let cloudAvailable = true;
+  try {
+    const existingCloud = await findCloudAccountByEmail(email);
+    if (existingCloud) {
+      return {
+        ok: false,
+        code: 'exists',
+        error: '이미 가입된 이메일 주소입니다. 로그인 탭을 이용해 주세요.',
+      };
+    }
+  } catch {
+    cloudAvailable = false;
+  }
+
+  if (!cloudAvailable) {
+    const localExists = readAccounts().some((a) => normalizeEmail(a.email) === email);
+    if (localExists) {
+      return {
+        ok: false,
+        code: 'exists',
+        error: '이미 가입된 이메일 주소입니다. 로그인 탭을 이용해 주세요.',
+      };
+    }
   }
 
   const passwordHash = await hashPassword(password);
@@ -202,14 +304,26 @@ export async function registerWithEmail(
     createdAt: Date.now(),
     passwordHash,
     passwordAlgo: passwordHash.startsWith('fb_') ? 'fallback' : 'sha256',
+    runCount: 0,
+    totalCompleted: 0,
+    bestCpm: 0,
+    lastPlayedAt: 0,
   };
 
-  const saved = writeAccounts([newAccount, ...accounts]);
-  if (!saved) {
+  let cloudSaved = false;
+  try {
+    await setDoc(doc(db, ACCOUNTS_COL, newAccount.id), toFirestoreAccountPayload(newAccount));
+    cloudSaved = true;
+  } catch {
+    cloudSaved = false;
+  }
+
+  upsertLocalAccount(newAccount);
+  if (!cloudSaved && readAccounts().every((a) => a.id !== newAccount.id)) {
     return {
       ok: false,
       code: 'storage_error',
-      error: '브라우저 저장소에 계정을 저장할 수 없습니다. 시크릿 모드나 저장공간 설정을 확인해 주세요.',
+      error: '계정 저장에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
     };
   }
 
@@ -227,14 +341,28 @@ export async function loginWithEmail(emailRaw: string, password: string): Promis
     return { ok: false, code: 'invalid', error: '비밀번호를 입력해 주세요.' };
   }
 
-  const accounts = readAccounts();
-  const account = accounts.find((a) => normalizeEmail(a.email) === email);
+  let account: StoredAccount | null = null;
+  let fromLegacyLocal = false;
+
+  try {
+    account = await findCloudAccountByEmail(email);
+  } catch {
+    account = null;
+  }
+
+  if (!account) {
+    const localAcc = readAccounts().find((a) => normalizeEmail(a.email) === email) ?? null;
+    if (localAcc) {
+      account = localAcc;
+      fromLegacyLocal = true;
+    }
+  }
+
   if (!account) {
     return {
       ok: false,
       code: 'not_found',
-      error:
-        '이 브라우저·주소(도메인)에 가입된 이메일이 없습니다. 다른 사이트 주소(예: Netlify)나 다른 기기에서 가입한 계정은 자동으로 연동되지 않습니다.',
+      error: '가입되지 않은 이메일입니다. 회원가입을 먼저 진행해 주세요.',
     };
   }
 
@@ -243,14 +371,30 @@ export async function loginWithEmail(emailRaw: string, password: string): Promis
     return { ok: false, code: 'wrong_password', error: '비밀번호가 일치하지 않습니다.' };
   }
 
+  // Migrate legacy local-only account up to cloud automatically
+  if (fromLegacyLocal) {
+    try {
+      await setDoc(doc(db, ACCOUNTS_COL, account.id), toFirestoreAccountPayload(account));
+    } catch {
+      // Ignore transient cloud sync error
+    }
+  }
+
+  upsertLocalAccount(account);
   const user = sanitizeUser(account);
   writeSession(user);
   return { ok: true, user };
 }
 
-export function updateNickname(userId: string, nicknameRaw: string): AuthUser | null {
+export async function updateNickname(userId: string, nicknameRaw: string): Promise<AuthUser | null> {
   const nickname = nicknameRaw.trim();
   if (nickname.length < 2 || nickname.length > 12) return null;
+
+  try {
+    await updateDoc(doc(db, ACCOUNTS_COL, userId), { nickname });
+  } catch {
+    // Continue updating local session even if offline
+  }
 
   const accounts = readAccounts();
   const idx = accounts.findIndex((a) => a.id === userId);
@@ -273,68 +417,201 @@ export function updateNickname(userId: string, nicknameRaw: string): AuthUser | 
   return null;
 }
 
-/* ==================== Admin Helpers ==================== */
+export async function syncAccountStatsToCloud(
+  userId: string,
+  stats: { runCount: number; totalCompleted: number; bestCpm: number; lastPlayedAt: number }
+): Promise<void> {
+  if (!userId || userId === 'guest') return;
+  try {
+    await updateDoc(doc(db, ACCOUNTS_COL, userId), {
+      runCount: Math.max(0, Math.trunc(stats.runCount)),
+      totalCompleted: Math.max(0, Math.trunc(stats.totalCompleted)),
+      bestCpm: Math.min(5000, Math.max(0, Math.trunc(stats.bestCpm))),
+      lastPlayedAt: Math.max(0, Math.trunc(stats.lastPlayedAt)),
+    });
+  } catch {
+    // Ignore if account doc isn't migrated yet
+  }
+}
+
+/* ==================== Cloud Admin Helpers ==================== */
 
 export function getAllAccountsForAdmin(): AuthUser[] {
   return readAccounts().map(sanitizeUser);
 }
 
-export function deleteAccountById(userId: string): boolean {
+export async function fetchAllAccountsForAdmin(): Promise<{
+  accounts: AdminAccountView[];
+  source: 'cloud' | 'local';
+}> {
+  try {
+    const snap = await getDocs(collection(db, ACCOUNTS_COL));
+    const list: StoredAccount[] = snap.docs.map((d) => {
+      const data = d.data() as StoredAccount;
+      return {
+        ...data,
+        id: data.id || d.id,
+        email: normalizeEmail(data.email || ''),
+        nickname: (data.nickname || '').trim(),
+        provider: 'email',
+        createdAt: typeof data.createdAt === 'number' ? data.createdAt : Date.now(),
+      };
+    });
+    list.sort((a, b) => b.createdAt - a.createdAt);
+    return { accounts: list.map(toAdminView), source: 'cloud' };
+  } catch {
+    return { accounts: readAccounts().map(toAdminView), source: 'local' };
+  }
+}
+
+export function subscribeAllAccountsForAdmin(
+  onUpdate: (accounts: AdminAccountView[], source: 'cloud' | 'local') => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, ACCOUNTS_COL),
+    (snap) => {
+      const list: StoredAccount[] = snap.docs.map((d) => {
+        const data = d.data() as StoredAccount;
+        return {
+          ...data,
+          id: data.id || d.id,
+          email: normalizeEmail(data.email || ''),
+          nickname: (data.nickname || '').trim(),
+          provider: 'email',
+          createdAt: typeof data.createdAt === 'number' ? data.createdAt : Date.now(),
+        };
+      });
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list.map(toAdminView), 'cloud');
+    },
+    () => {
+      onUpdate(readAccounts().map(toAdminView), 'local');
+    }
+  );
+}
+
+export async function deleteAccountById(userId: string): Promise<boolean> {
+  let cloudDeleted = false;
+  try {
+    await deleteDoc(doc(db, ACCOUNTS_COL, userId));
+    cloudDeleted = true;
+  } catch {
+    cloudDeleted = false;
+  }
+
   const accounts = readAccounts();
   const next = accounts.filter((a) => a.id !== userId);
-  if (next.length === accounts.length) return false;
-  const saved = writeAccounts(next);
+  const localDeleted = next.length !== accounts.length;
+  if (localDeleted) {
+    writeAccounts(next);
+  }
   const current = getCurrentUser();
   if (current && current.id === userId) {
     writeSession(null);
   }
-  return saved;
+  return cloudDeleted || localDeleted;
 }
 
-export async function resetAccountPasswordById(userId: string, newPassword: string): Promise<boolean> {
+export async function resetAccountPasswordById(
+  userId: string,
+  newPassword: string
+): Promise<boolean> {
   if (newPassword.length < 6) return false;
+  const passwordHash = await hashPassword(newPassword);
+  const passwordAlgo = passwordHash.startsWith('fb_') ? 'fallback' : 'sha256';
+
+  let cloudUpdated = false;
+  try {
+    await updateDoc(doc(db, ACCOUNTS_COL, userId), { passwordHash, passwordAlgo });
+    cloudUpdated = true;
+  } catch {
+    cloudUpdated = false;
+  }
+
   const accounts = readAccounts();
   const idx = accounts.findIndex((a) => a.id === userId);
-  if (idx === -1) return false;
-  const passwordHash = await hashPassword(newPassword);
-  const next = [...accounts];
-  next[idx] = {
-    ...next[idx],
-    passwordHash,
-    passwordAlgo: passwordHash.startsWith('fb_') ? 'fallback' : 'sha256',
-  };
-  return writeAccounts(next);
+  let localUpdated = false;
+  if (idx !== -1) {
+    const next = [...accounts];
+    next[idx] = { ...next[idx], passwordHash, passwordAlgo };
+    localUpdated = writeAccounts(next);
+  }
+  return cloudUpdated || localUpdated;
 }
 
-export function importAccountsMerge(incoming: StoredAccount[]): number {
-  const existing = readAccounts();
-  const byEmail = new Map<string, StoredAccount>();
-  for (const acc of existing) {
-    byEmail.set(normalizeEmail(acc.email), acc);
+export async function importAccountsMerge(incoming: StoredAccount[]): Promise<number> {
+  let existingEmails = new Set<string>();
+  try {
+    const snap = await getDocs(collection(db, ACCOUNTS_COL));
+    existingEmails = new Set(
+      snap.docs.map((d) => normalizeEmail(String(d.data()?.email ?? '')))
+    );
+  } catch {
+    existingEmails = new Set(readAccounts().map((a) => normalizeEmail(a.email)));
   }
+
   let added = 0;
   for (const acc of incoming) {
     if (!acc || typeof acc.email !== 'string' || typeof acc.nickname !== 'string') continue;
     const email = normalizeEmail(acc.email);
-    if (!byEmail.has(email)) {
-      byEmail.set(email, {
-        id: typeof acc.id === 'string' && acc.id ? acc.id : generateId(),
-        email,
-        nickname: acc.nickname.trim(),
-        provider: 'email',
-        createdAt: typeof acc.createdAt === 'number' ? acc.createdAt : Date.now(),
-        passwordHash: typeof acc.passwordHash === 'string' ? acc.passwordHash : '',
-        passwordAlgo: acc.passwordAlgo,
-      });
-      added++;
+    if (!EMAIL_REGEX.test(email) || existingEmails.has(email)) continue;
+
+    const clean: StoredAccount = {
+      id: typeof acc.id === 'string' && acc.id ? acc.id : generateId(),
+      email,
+      nickname: acc.nickname.trim().slice(0, 12),
+      provider: 'email',
+      createdAt: typeof acc.createdAt === 'number' ? acc.createdAt : Date.now(),
+      passwordHash:
+        typeof acc.passwordHash === 'string' && acc.passwordHash
+          ? acc.passwordHash
+          : await hashPassword('123456'),
+      passwordAlgo: acc.passwordAlgo === 'fallback' ? 'fallback' : 'sha256',
+      runCount: typeof acc.runCount === 'number' ? acc.runCount : 0,
+      totalCompleted: typeof acc.totalCompleted === 'number' ? acc.totalCompleted : 0,
+      bestCpm: typeof acc.bestCpm === 'number' ? acc.bestCpm : 0,
+      lastPlayedAt: typeof acc.lastPlayedAt === 'number' ? acc.lastPlayedAt : 0,
+    };
+
+    try {
+      await setDoc(doc(db, ACCOUNTS_COL, clean.id), toFirestoreAccountPayload(clean));
+    } catch {
+      // Fallback to local
     }
+    upsertLocalAccount(clean);
+    existingEmails.add(email);
+    added++;
   }
-  writeAccounts(Array.from(byEmail.values()));
   return added;
+}
+
+export async function exportAccountsRawCloud(): Promise<StoredAccount[]> {
+  try {
+    const snap = await getDocs(collection(db, ACCOUNTS_COL));
+    return snap.docs.map((d) => d.data() as StoredAccount);
+  } catch {
+    return readAccounts();
+  }
 }
 
 export function exportAccountsRaw(): StoredAccount[] {
   return readAccounts();
+}
+
+export async function checkCustomAdminPasswordSet(): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(db, ADMIN_CONFIG_COL, ADMIN_CONFIG_DOC));
+    if (snap.exists() && typeof snap.data()?.passwordHash === 'string') {
+      return true;
+    }
+  } catch {
+    // Fallback to local check
+  }
+  try {
+    return Boolean(localStorage.getItem(ADMIN_PW_KEY));
+  } catch {
+    return false;
+  }
 }
 
 export function isCustomAdminPasswordSet(): boolean {
@@ -347,26 +624,56 @@ export function isCustomAdminPasswordSet(): boolean {
 
 export async function verifyAdminPassword(password: string): Promise<boolean> {
   if (!password) return false;
+  let storedHash: string | null = null;
+
   try {
-    const storedHash = localStorage.getItem(ADMIN_PW_KEY);
-    if (!storedHash) {
-      return password === DEFAULT_ADMIN_PASSWORD;
+    const snap = await getDoc(doc(db, ADMIN_CONFIG_COL, ADMIN_CONFIG_DOC));
+    if (snap.exists() && typeof snap.data()?.passwordHash === 'string') {
+      storedHash = snap.data().passwordHash as string;
     }
-    const candidate = await hashPassword(`admin:${password}`);
-    if (candidate === storedHash) return true;
-    return fallbackHash(`admin:${password}`) === storedHash;
   } catch {
+    storedHash = null;
+  }
+
+  if (!storedHash) {
+    try {
+      storedHash = localStorage.getItem(ADMIN_PW_KEY);
+    } catch {
+      storedHash = null;
+    }
+  }
+
+  if (!storedHash) {
     return password === DEFAULT_ADMIN_PASSWORD;
   }
+
+  const candidate = await hashPassword(`admin:${password}`);
+  if (candidate === storedHash) return true;
+  return fallbackHash(`admin:${password}`) === storedHash;
 }
 
 export async function setAdminPassword(newPassword: string): Promise<boolean> {
   if (newPassword.trim().length < 4) return false;
+  const hashed = await hashPassword(`admin:${newPassword}`);
+
+  let cloudSaved = false;
   try {
-    const hashed = await hashPassword(`admin:${newPassword}`);
-    localStorage.setItem(ADMIN_PW_KEY, hashed);
-    return true;
+    await setDoc(doc(db, ADMIN_CONFIG_COL, ADMIN_CONFIG_DOC), {
+      passwordHash: hashed,
+      updatedAt: Date.now(),
+    });
+    cloudSaved = true;
   } catch {
-    return false;
+    cloudSaved = false;
   }
+
+  let localSaved = false;
+  try {
+    localStorage.setItem(ADMIN_PW_KEY, hashed);
+    localSaved = true;
+  } catch {
+    localSaved = false;
+  }
+
+  return cloudSaved || localSaved;
 }

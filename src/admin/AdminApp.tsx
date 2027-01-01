@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Cloud,
   Download,
-  Info,
   KeyRound,
   Lock,
   LogOut,
@@ -13,30 +13,23 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import type { AuthUser, RunResult } from '../types/metro';
 import {
   DEFAULT_ADMIN_PASSWORD,
+  checkCustomAdminPasswordSet,
   deleteAccountById,
-  exportAccountsRaw,
-  getAllAccountsForAdmin,
+  exportAccountsRawCloud,
+  fetchAllAccountsForAdmin,
   importAccountsMerge,
-  isCustomAdminPasswordSet,
   resetAccountPasswordById,
   setAdminPassword,
+  subscribeAllAccountsForAdmin,
   verifyAdminPassword,
+  type AdminAccountView,
 } from '../utils/auth';
-import { loadRecords } from '../utils/storage';
 
 const ADMIN_SESSION_KEY = 'wordtyping_admin_authed_v1';
 
 type SortKey = 'newest' | 'runs' | 'bestCpm' | 'nickname';
-
-interface EnrichedAccount extends AuthUser {
-  runCount: number;
-  totalCompleted: number;
-  bestCpm: number;
-  lastPlayedAt: number | null;
-}
 
 function formatDateTime(ts: number): string {
   const d = new Date(ts);
@@ -62,12 +55,13 @@ export const AdminApp: React.FC = () => {
       return false;
     }
   });
-  const [hasCustomPw, setHasCustomPw] = useState<boolean>(() => isCustomAdminPasswordSet());
+  const [hasCustomPw, setHasCustomPw] = useState<boolean>(false);
   const [loginPw, setLoginPw] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  const [accounts, setAccounts] = useState<AuthUser[]>([]);
-  const [guestRecords, setGuestRecords] = useState<RunResult[]>([]);
+  const [accounts, setAccounts] = useState<AdminAccountView[]>([]);
+  const [syncSource, setSyncSource] = useState<'loading' | 'cloud' | 'local'>('loading');
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('newest');
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -78,22 +72,41 @@ export const AdminApp: React.FC = () => {
   const [confirmPw, setConfirmPw] = useState('');
 
   // Member password reset modal
-  const [resetTarget, setResetTarget] = useState<AuthUser | null>(null);
+  const [resetTarget, setResetTarget] = useState<AdminAccountView | null>(null);
   const [resetPwDraft, setResetPwDraft] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const refreshData = () => {
-    setAccounts(getAllAccountsForAdmin());
-    setGuestRecords(loadRecords('guest'));
-    setHasCustomPw(isCustomAdminPasswordSet());
-  };
+  useEffect(() => {
+    let active = true;
+    void checkCustomAdminPasswordSet().then((custom) => {
+      if (active) setHasCustomPw(custom);
+    });
+    return () => {
+      active = false;
+    };
+  }, [authed]);
 
   useEffect(() => {
-    if (authed) {
-      refreshData();
-    }
+    if (!authed) return;
+    setSyncSource('loading');
+    const unsub = subscribeAllAccountsForAdmin((list, source) => {
+      setAccounts(list);
+      setSyncSource(source);
+    });
+    return () => unsub();
   }, [authed]);
+
+  const refreshData = async () => {
+    setSyncSource('loading');
+    const [{ accounts: list, source }, custom] = await Promise.all([
+      fetchAllAccountsForAdmin(),
+      checkCustomAdminPasswordSet(),
+    ]);
+    setAccounts(list);
+    setSyncSource(source);
+    setHasCustomPw(custom);
+  };
 
   const showNotice = (kind: 'ok' | 'err', text: string) => {
     setToast({ kind, text });
@@ -105,7 +118,9 @@ export const AdminApp: React.FC = () => {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+    setLoginBusy(true);
     const ok = await verifyAdminPassword(loginPw);
+    setLoginBusy(false);
     if (!ok) {
       setLoginError('관리자 비밀번호가 일치하지 않습니다.');
       return;
@@ -128,29 +143,13 @@ export const AdminApp: React.FC = () => {
     setAuthed(false);
   };
 
-  const enriched = useMemo<EnrichedAccount[]>(() => {
-    return accounts.map((acc) => {
-      const records = loadRecords(acc.id);
-      const totalCompleted = records.reduce((s, r) => s + (r.completedStations || 0), 0);
-      const bestCpm = records.reduce((m, r) => Math.max(m, r.cpm || 0), 0);
-      const lastPlayedAt = records.length > 0 ? Math.max(...records.map((r) => r.timestamp || 0)) : null;
-      return {
-        ...acc,
-        runCount: records.length,
-        totalCompleted,
-        bestCpm,
-        lastPlayedAt,
-      };
-    });
-  }, [accounts]);
-
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = q
-      ? enriched.filter(
+      ? accounts.filter(
           (a) => a.email.toLowerCase().includes(q) || a.nickname.toLowerCase().includes(q)
         )
-      : [...enriched];
+      : [...accounts];
 
     list.sort((a, b) => {
       if (sortBy === 'runs') return b.runCount - a.runCount;
@@ -159,23 +158,18 @@ export const AdminApp: React.FC = () => {
       return b.createdAt - a.createdAt;
     });
     return list;
-  }, [enriched, query, sortBy]);
+  }, [accounts, query, sortBy]);
 
-  const totalRuns = enriched.reduce((s, a) => s + a.runCount, 0) + guestRecords.length;
-  const globalBestCpm = Math.max(
-    ...enriched.map((a) => a.bestCpm),
-    ...guestRecords.map((r) => r.cpm || 0),
-    0
-  );
+  const totalRuns = accounts.reduce((s, a) => s + a.runCount, 0);
+  const globalBestCpm = Math.max(...accounts.map((a) => a.bestCpm), 0);
 
-  const handleDeleteUser = (user: AuthUser) => {
+  const handleDeleteUser = async (user: AdminAccountView) => {
     const confirmed = window.confirm(
-      `'${user.nickname}' (${user.email}) 회원을 삭제할까요?\n삭제 후에는 해당 브라우저에서 로그인할 수 없습니다.`
+      `'${user.nickname}' (${user.email}) 회원을 삭제할까요?\n삭제 후에는 모든 기기에서 해당 계정으로 로그인할 수 없습니다.`
     );
     if (!confirmed) return;
-    const ok = deleteAccountById(user.id);
+    const ok = await deleteAccountById(user.id);
     if (ok) {
-      refreshData();
       showNotice('ok', `'${user.nickname}' 계정을 삭제했습니다.`);
     } else {
       showNotice('err', '계정 삭제에 실패했습니다.');
@@ -220,7 +214,7 @@ export const AdminApp: React.FC = () => {
       setNewPw('');
       setConfirmPw('');
       setHasCustomPw(true);
-      showNotice('ok', '관리자 비밀번호가 변경되었습니다.');
+      showNotice('ok', '관리자 비밀번호가 클라우드에 저장되어 모든 기기에 반영되었습니다.');
     } else {
       showNotice('err', '비밀번호 저장에 실패했습니다.');
     }
@@ -228,7 +222,7 @@ export const AdminApp: React.FC = () => {
 
   const handleExportCsv = () => {
     const header = ['닉네임', '이메일', '가입일시', '플레이횟수', '누적완료수', '최고타수(타/분)'];
-    const rows = enriched.map((a) =>
+    const rows = accounts.map((a) =>
       [
         a.nickname,
         a.email,
@@ -253,11 +247,12 @@ export const AdminApp: React.FC = () => {
     showNotice('ok', '회원 목록 CSV 파일을 다운로드했습니다.');
   };
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
+    const rawAccounts = await exportAccountsRawCloud();
     const payload = {
       exportedAt: new Date().toISOString(),
       origin: window.location.origin,
-      accounts: exportAccountsRaw(),
+      accounts: rawAccounts,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json;charset=utf-8;',
@@ -268,7 +263,7 @@ export const AdminApp: React.FC = () => {
     a.download = `word-typing-accounts-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showNotice('ok', '계정 백업 JSON 파일을 다운로드했습니다.');
+    showNotice('ok', '클라우드 계정 백업 JSON 파일을 다운로드했습니다.');
   };
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -278,14 +273,17 @@ export const AdminApp: React.FC = () => {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.accounts) ? parsed.accounts : [];
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.accounts)
+        ? parsed.accounts
+        : [];
       if (list.length === 0) {
         showNotice('err', '가져올 계정 데이터가 파일에 없습니다.');
         return;
       }
-      const added = importAccountsMerge(list);
-      refreshData();
-      showNotice('ok', `백업 파일에서 신규 계정 ${added}개를 불러왔습니다.`);
+      const added = await importAccountsMerge(list);
+      showNotice('ok', `백업 파일에서 신규 계정 ${added}개를 클라우드로 복원했습니다.`);
     } catch {
       showNotice('err', 'JSON 파일을 읽을 수 없습니다.');
     }
@@ -301,7 +299,7 @@ export const AdminApp: React.FC = () => {
             </div>
             <div>
               <h1>워드 타이핑 관리자</h1>
-              <p>회원 목록 · 기록 관리 · 비밀번호 설정</p>
+              <p>실시간 클라우드 회원 · 기록 관리</p>
             </div>
           </div>
 
@@ -309,7 +307,7 @@ export const AdminApp: React.FC = () => {
             <div className="admin-default-hint">
               초기 기본 비밀번호: <strong>{DEFAULT_ADMIN_PASSWORD}</strong>
               <br />
-              로그인 후 대시보드 하단에서 원하는 비밀번호로 바로 변경할 수 있습니다.
+              로그인 후 하단에서 비밀번호를 변경하면 <strong>모든 컴퓨터·휴대폰에 동일하게 적용</strong>됩니다.
             </div>
           )}
 
@@ -329,9 +327,9 @@ export const AdminApp: React.FC = () => {
 
             {loginError && <p className="admin-error">{loginError}</p>}
 
-            <button type="submit" className="admin-btn admin-btn-primary">
+            <button type="submit" className="admin-btn admin-btn-primary" disabled={loginBusy}>
               <Lock size={16} />
-              <span>관리자 로그인</span>
+              <span>{loginBusy ? '확인 중...' : '관리자 로그인'}</span>
             </button>
           </form>
 
@@ -353,7 +351,7 @@ export const AdminApp: React.FC = () => {
           </div>
           <div>
             <h1>워드 타이핑 관리자 페이지</h1>
-            <p>{window.location.host} · 가입 회원 및 기록 관리</p>
+            <p>{window.location.host} · 실시간 클라우드 동기화</p>
           </div>
         </div>
         <div className="admin-topbar-actions">
@@ -361,7 +359,7 @@ export const AdminApp: React.FC = () => {
             <ArrowLeft size={15} />
             <span>메인 앱으로</span>
           </a>
-          <button type="button" className="admin-btn" onClick={refreshData}>
+          <button type="button" className="admin-btn" onClick={() => void refreshData()}>
             <RefreshCw size={15} />
             <span>새로고침</span>
           </button>
@@ -373,11 +371,18 @@ export const AdminApp: React.FC = () => {
       </header>
 
       <div className="admin-notice-banner">
-        <Info size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+        <Cloud size={18} style={{ flexShrink: 0, marginTop: 2 }} />
         <div>
-          <strong>저장 범위 안내:</strong> 현재 GitHub Pages(정적 웹) 환경에서는 모든 회원 계정과 기록이{' '}
-          <strong>현재 브라우저 및 주소({window.location.origin})</strong>의 저장소(`localStorage`)에 보관됩니다.
-          다른 기기나 다른 친구의 가입 계정까지 한곳에서 실시간으로 모으려면 추후 Firebase/Supabase 같은 무료 클라우드 DB 연결이 필요합니다.
+          <strong>
+            {syncSource === 'cloud'
+              ? '실시간 클라우드 DB 연결됨:'
+              : syncSource === 'loading'
+              ? '클라우드 DB 연결 중...'
+              : '오프라인 모드 (로컬 캐시 표시 중):'}
+          </strong>{' '}
+          {syncSource === 'local'
+            ? '네트워크 연결을 확인해 주세요. 연결이 복구되면 자동으로 클라우드와 동기화됩니다.'
+            : '어느 컴퓨터나 스마트폰에서 같은 링크로 접속해도 동일한 회원 목록, 플레이 기록, 관리자 비밀번호가 실시간으로 공유됩니다.'}
         </div>
       </div>
 
@@ -391,12 +396,12 @@ export const AdminApp: React.FC = () => {
         <div className="admin-kpi-card">
           <div className="admin-kpi-label">총 가입 회원</div>
           <div className="admin-kpi-value">{accounts.length}명</div>
-          <div className="admin-kpi-sub">현재 브라우저 기준</div>
+          <div className="admin-kpi-sub">전체 기기 통합 기준</div>
         </div>
         <div className="admin-kpi-card">
           <div className="admin-kpi-label">총 플레이 기록</div>
           <div className="admin-kpi-value">{totalRuns}회</div>
-          <div className="admin-kpi-sub">게스트 기록 {guestRecords.length}회 포함</div>
+          <div className="admin-kpi-sub">회원 누적 운행 합계</div>
         </div>
         <div className="admin-kpi-card">
           <div className="admin-kpi-label">최고 평균 타수</div>
@@ -409,7 +414,7 @@ export const AdminApp: React.FC = () => {
             {hasCustomPw ? '사용자 설정됨' : '기본값 사용 중'}
           </div>
           <div className="admin-kpi-sub">
-            {hasCustomPw ? '변경 완료' : '하단에서 변경 권장'}
+            {hasCustomPw ? '모든 기기 동기화 완료' : '하단에서 변경 권장'}
           </div>
         </div>
       </section>
@@ -447,7 +452,11 @@ export const AdminApp: React.FC = () => {
               <Download size={14} />
               <span>CSV</span>
             </button>
-            <button type="button" className="admin-btn admin-btn-sm" onClick={handleExportJson}>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              onClick={() => void handleExportJson()}
+            >
               <Download size={14} />
               <span>JSON 백업</span>
             </button>
@@ -470,11 +479,13 @@ export const AdminApp: React.FC = () => {
         </div>
 
         <div className="admin-table-wrap">
-          {filtered.length === 0 ? (
+          {syncSource === 'loading' && accounts.length === 0 ? (
+            <div className="admin-empty">클라우드에서 회원 목록을 불러오는 중...</div>
+          ) : filtered.length === 0 ? (
             <div className="admin-empty">
               {query.trim()
                 ? '검색 조건에 맞는 회원이 없습니다.'
-                : '아직 이 브라우저에 가입된 회원이 없습니다. 메인 앱에서 회원가입 후 새로고침해 보세요.'}
+                : '아직 가입된 회원이 없습니다. 메인 앱에서 회원가입하면 실시간으로 여기에 표시됩니다.'}
             </div>
           ) : (
             <table className="admin-table">
@@ -525,7 +536,7 @@ export const AdminApp: React.FC = () => {
                         <button
                           type="button"
                           className="admin-btn admin-btn-danger admin-btn-sm"
-                          onClick={() => handleDeleteUser(acc)}
+                          onClick={() => void handleDeleteUser(acc)}
                         >
                           <Trash2 size={13} />
                           <span>삭제</span>
@@ -544,7 +555,7 @@ export const AdminApp: React.FC = () => {
         <div className="admin-panel-header">
           <h2 className="admin-panel-title">
             <KeyRound size={18} />
-            <span>관리자 비밀번호 변경</span>
+            <span>관리자 비밀번호 변경 (모든 기기 공통 적용)</span>
           </h2>
         </div>
         <form className="admin-pw-grid" onSubmit={handleChangeAdminPassword}>

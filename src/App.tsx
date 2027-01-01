@@ -44,6 +44,7 @@ import {
   clearRecords,
   loadFavorites,
   loadRecords,
+  loadRecordsFromCloud,
   loadSettings,
   saveFavorites,
   saveSettings,
@@ -141,10 +142,19 @@ export const App: React.FC = () => {
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Reload per-user favorites and records whenever the signed-in account changes
+  // Reload per-user favorites and records (with cloud sync) whenever the signed-in account changes
   useEffect(() => {
+    let cancelled = false;
     setFavorites(loadFavorites(userId));
     setRecords(loadRecords(userId));
+    if (userId) {
+      void loadRecordsFromCloud(userId).then((synced) => {
+        if (!cancelled) setRecords(synced);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [userId]);
 
   const userLevel = useMemo(() => {

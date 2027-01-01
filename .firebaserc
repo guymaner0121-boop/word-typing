@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "word-typing-db-2026",
+    "production": "word-typing-db-2026"
+  }
+}

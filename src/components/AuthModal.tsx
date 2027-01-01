@@ -121,7 +121,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     onClose();
   };
 
-  const handleSaveNickname = (e: React.FormEvent) => {
+  const handleSaveNickname = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
     const trimmed = nicknameDraft.trim();
@@ -129,7 +129,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setError('닉네임은 2자 이상 12자 이하로 입력해 주세요.');
       return;
     }
-    const updated = updateNickname(user.id, trimmed);
+    setBusy(true);
+    const updated = await updateNickname(user.id, trimmed);
+    setBusy(false);
     if (updated) {
       setError(null);
       setEditingNickname(false);
@@ -446,7 +448,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         {(user || tab === 'signup') && (
           <p className="auth-note">
-            계정과 운행 기록은 현재 브라우저 및 주소(도메인)에 저장됩니다.
+            계정과 운행 기록은 클라우드에 저장되어 다른 기기에서도 그대로 이용할 수 있습니다.
           </p>
         )}
       </div>
